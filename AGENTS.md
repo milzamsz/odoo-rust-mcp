@@ -43,7 +43,7 @@ If this file and another doc disagree, **prefer implementation and checked-in co
   - Windsurf
   - ChatGPT Desktop / OpenAI Codex
 - **License**: AGPL-3.0-only
-- **Current version**: `0.8.0`
+- **Current version**: `0.8.1`
 
 ### Version Sync Rule
 
