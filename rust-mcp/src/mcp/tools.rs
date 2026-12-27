@@ -11,7 +11,7 @@ use crate::mcp::cache::MetadataCache;
 use crate::mcp::capability;
 use crate::mcp::module_snapshot::{ModuleSnapshot, ModuleSnapshotStore};
 use crate::mcp::registry::{OpSpec, ToolDef, audit_tool_denial, capability_denial};
-use crate::odoo::config::{OdooEnvConfig, load_odoo_env};
+use crate::odoo::config::{OdooEnvConfig, OdooInstanceConfig, load_odoo_env};
 use crate::odoo::types::OdooError;
 use crate::odoo::unified_client::OdooClient;
 use crate::odoo::version::OdooVersion;
@@ -101,6 +101,26 @@ impl OdooClientPool {
         let mut guard = self.clients.lock().await;
         guard.insert(canonical_name, client.clone());
         Ok(client)
+    }
+
+    /// Non-secret summary of every configured instance, sorted by name.
+    pub fn instance_summaries(&self) -> Vec<Value> {
+        let Ok(env) = self.env.read() else {
+            return Vec::new();
+        };
+        let mut summaries: Vec<(&String, &OdooInstanceConfig)> = env.instances.iter().collect();
+        summaries.sort_by(|a, b| a.0.cmp(b.0));
+        summaries
+            .into_iter()
+            .map(|(name, cfg)| {
+                json!({
+                    "name": name,
+                    "version": cfg.version,
+                    "readOnly": cfg.read_only,
+                    "tags": cfg.tags,
+                })
+            })
+            .collect()
     }
 
     pub fn instance_names(&self) -> Vec<String> {
@@ -416,6 +436,24 @@ pub async fn call_tool(
     tool: &ToolDef,
     args: Value,
 ) -> Result<Value, OdooError> {
+    let requested_model = ptr(&args, &tool.op, "model")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let instance_for_hint = instance_from_args(&args, &tool.op);
+    let result = call_tool_inner(pool, tool, args).await;
+    match (result, instance_for_hint, requested_model) {
+        (Err(error), Some(instance), Some(model)) => {
+            Err(add_field_hint(pool, &instance, &model, error).await)
+        }
+        (result, _, _) => result,
+    }
+}
+
+async fn call_tool_inner(
+    pool: &OdooClientPool,
+    tool: &ToolDef,
+    args: Value,
+) -> Result<Value, OdooError> {
     let requested_instance = instance_from_args(&args, &tool.op);
     if controlled_mode()
         && is_mutating_op(&tool.op.op_type)
@@ -486,6 +524,7 @@ pub async fn execute_op(
         "copy" => op_copy(pool, op, args).await,
         "onchange" => op_onchange(pool, op, args).await,
         "list_models" => op_list_models(pool, op, args).await,
+        "list_instances" => Ok(ok_text(json!({ "instances": pool.instance_summaries() }))),
         "check_access" => op_check_access(pool, op, args).await,
         "access_rules" => op_access_rules(pool, op, args).await,
         "model_schema" => op_model_schema(pool, op, args).await,
@@ -522,6 +561,126 @@ fn controlled_mode() -> bool {
 
 fn ptr<'a>(args: &'a Value, op: &'a OpSpec, key: &str) -> Option<&'a Value> {
     op.map.get(key).and_then(|p| args.pointer(p))
+}
+
+/// Appends `. Did you mean: ...?` to an Odoo "invalid field" error, using the model's field names.
+/// The original error is returned unchanged when the message has another shape or no name is close.
+async fn add_field_hint(
+    pool: &OdooClientPool,
+    instance: &str,
+    model: &str,
+    error: OdooError,
+) -> OdooError {
+    let OdooError::Api {
+        status,
+        message,
+        body,
+    } = &error
+    else {
+        return error;
+    };
+    let Some((model_in_error, bad_field)) = parse_invalid_field(message) else {
+        return error;
+    };
+    let target_model = model_in_error.unwrap_or(model);
+    let Ok(metadata) = fetch_model_metadata_for_hint(pool, instance, target_model).await else {
+        return error;
+    };
+    let names: Vec<String> = metadata
+        .pointer("/model/fields")
+        .and_then(Value::as_object)
+        .map(|fields| fields.keys().cloned().collect())
+        .unwrap_or_default();
+    let suggestions = closest_field_names(&bad_field, &names, 5);
+    if suggestions.is_empty() {
+        return error;
+    }
+    OdooError::Api {
+        status: *status,
+        message: format!("{message}. Did you mean: {}?", suggestions.join(", ")),
+        body: body.clone(),
+    }
+}
+
+/// Reads metadata through the shared cache so a hint does not repeat fields_get.
+async fn fetch_model_metadata_for_hint(
+    pool: &OdooClientPool,
+    instance: &str,
+    model: &str,
+) -> Result<Value, OdooError> {
+    let cache_ttl_secs: u64 = std::env::var("ODOO_METADATA_CACHE_TTL_SECS")
+        .unwrap_or_else(|_| "300".to_string())
+        .parse()
+        .unwrap_or(300);
+    if cache_ttl_secs > 0
+        && let Some(cached) = pool.metadata_cache.get(instance, model).await
+    {
+        return Ok(cached);
+    }
+    let metadata = fetch_model_metadata(pool, instance, model, None).await?;
+    if cache_ttl_secs > 0 {
+        pool.metadata_cache
+            .insert(instance, model, metadata.clone(), cache_ttl_secs)
+            .await;
+    }
+    Ok(metadata)
+}
+
+/// Parses the three Odoo invalid-field shapes. Returns (model named in the error, field name).
+fn parse_invalid_field(message: &str) -> Option<(Option<&str>, String)> {
+    // Invalid field 'x' on model 'm'  |  Invalid field 'x' on 'm'
+    if let Some(rest) = message.strip_prefix("Invalid field '") {
+        let (field, after) = rest.split_once('\'')?;
+        let after = after.strip_prefix(" on ")?;
+        let after = after.strip_prefix("model ").unwrap_or(after);
+        let model = after.strip_prefix('\'')?.split('\'').next()?;
+        return Some((Some(model), field.to_string()));
+    }
+    // Invalid field m.x in leaf (...)
+    let rest = message.strip_prefix("Invalid field ")?;
+    let path = rest.split(" in leaf").next()?;
+    let (model, field) = path.rsplit_once('.')?;
+    if model.is_empty() || field.is_empty() || path.contains(' ') {
+        return None;
+    }
+    Some((Some(model), field.to_string()))
+}
+
+/// Up to `limit` field names similar to `wanted`, best first.
+/// Similarity: shared word parts (split on `_`), then edit distance.
+fn closest_field_names(wanted: &str, names: &[String], limit: usize) -> Vec<String> {
+    let wanted_parts: BTreeSet<&str> = wanted.split('_').filter(|p| !p.is_empty()).collect();
+    let mut scored: Vec<(usize, usize, &String)> = names
+        .iter()
+        .filter(|name| name.as_str() != wanted)
+        .filter_map(|name| {
+            let parts: BTreeSet<&str> = name.split('_').filter(|p| !p.is_empty()).collect();
+            let shared = wanted_parts.intersection(&parts).count();
+            let distance = edit_distance(wanted, name);
+            let max_distance = wanted.len().max(name.len()) / 2 + 1;
+            (shared > 0 || distance <= max_distance).then_some((shared, distance, name))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)));
+    scored
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, name)| name.clone())
+        .collect()
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1; b.len() + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
 }
 
 fn instance_from_args(args: &Value, op: &OpSpec) -> Option<String> {
@@ -602,6 +761,9 @@ fn deep_merge_values(base: Value, overlay: Value) -> Value {
         (_, overlay) => overlay,
     }
 }
+
+/// Records returned by `odoo_search_read` when the caller gives no `limit`.
+const DEFAULT_SEARCH_READ_LIMIT: i64 = 80;
 
 fn req_str(args: &Value, op: &OpSpec, key: &str) -> Result<String, OdooError> {
     let v = ptr(args, op, key).ok_or_else(|| {
@@ -762,12 +924,33 @@ async fn op_search_read(
     let version = pool.odoo_version(&instance).await;
     let (fields, datas) = attachment_read_fields(version, &model, fields);
 
-    let records = client
-        .search_read(&model, domain, fields, limit, offset, order, context)
+    // Without an explicit limit, fetch one extra record to learn whether more exist.
+    let page_limit = match limit {
+        Some(_) => limit,
+        None => Some(DEFAULT_SEARCH_READ_LIMIT + 1),
+    };
+    let mut records = client
+        .search_read(&model, domain, fields, page_limit, offset, order, context)
         .await?;
+    let has_more = limit.is_none()
+        && records
+            .as_array()
+            .is_some_and(|a| a.len() > DEFAULT_SEARCH_READ_LIMIT as usize);
+    if has_more && let Some(items) = records.as_array_mut() {
+        items.truncate(DEFAULT_SEARCH_READ_LIMIT as usize);
+    }
     let records = normalize_read(&client, version, &model, records, datas).await?;
     let count = records.as_array().map(|a| a.len()).unwrap_or(0);
-    Ok(ok_text(json!({ "records": records, "count": count })))
+    if limit.is_some() {
+        return Ok(ok_text(json!({ "records": records, "count": count })));
+    }
+    let mut payload = json!({ "records": records, "count": count, "has_more": has_more });
+    if has_more {
+        payload["note"] = json!(format!(
+            "Only the first {DEFAULT_SEARCH_READ_LIMIT} records are returned. Pass limit and offset to page through the rest."
+        ));
+    }
+    Ok(ok_text(payload))
 }
 
 async fn op_read(pool: &OdooClientPool, op: &OpSpec, args: Value) -> Result<Value, OdooError> {
@@ -1106,25 +1289,72 @@ async fn op_get_model_metadata(
     let instance = req_str(&args, op, "instance")?;
     let model = req_str(&args, op, "model")?;
     let context = opt_value(&args, op, "context");
+    let requested = opt_vec_string(&args, op, "fields")?;
+    // Labels depend on the language in context, so such results are neither cached nor reused.
+    let use_cache = context.as_ref().is_none_or(is_empty_context);
 
     // Get cache TTL from environment (default: 300 seconds, 0 disables cache)
     let cache_ttl_secs: u64 = std::env::var("ODOO_METADATA_CACHE_TTL_SECS")
         .unwrap_or_else(|_| "300".to_string())
         .parse()
         .unwrap_or(300);
+    let cache_ttl_secs = if use_cache { cache_ttl_secs } else { 0 };
 
     // Check cache if TTL > 0
-    if cache_ttl_secs > 0
+    let full = if cache_ttl_secs > 0
         && let Some(cached) = pool.metadata_cache.get(&instance, &model).await
     {
-        return Ok(ok_text(cached));
-    }
+        cached
+    } else {
+        let full = fetch_model_metadata(pool, &instance, &model, context.clone()).await?;
+        // Insert into cache if TTL > 0
+        if cache_ttl_secs > 0 {
+            pool.metadata_cache
+                .insert(&instance, &model, full.clone(), cache_ttl_secs)
+                .await;
+        }
+        full
+    };
 
+    let Some(names) = requested else {
+        return Ok(ok_text(full));
+    };
+    let all_fields = full
+        .pointer("/model/fields")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut selected = serde_json::Map::new();
+    let mut unknown = Vec::new();
+    for name in names {
+        match all_fields.get(&name) {
+            Some(definition) => {
+                selected.insert(name, definition.clone());
+            }
+            None => unknown.push(name),
+        }
+    }
+    let mut result = full;
+    result["model"]["fields"] = Value::Object(selected);
+    result["unknownFields"] = json!(unknown);
+    Ok(ok_text(result))
+}
+
+fn is_empty_context(context: &Value) -> bool {
+    context.as_object().is_none_or(serde_json::Map::is_empty)
+}
+
+/// Builds the full metadata document for a model: fields_get plus the model's label.
+async fn fetch_model_metadata(
+    pool: &OdooClientPool,
+    instance: &str,
+    model: &str,
+    context: Option<Value>,
+) -> Result<Value, OdooError> {
     let client = pool
-        .get(&instance)
+        .get(instance)
         .await
         .map_err(|e| OdooError::InvalidResponse(e.to_string()))?;
-    let fields = client.fields_get(&model, context.clone()).await?;
+    let fields = client.fields_get(model, context.clone()).await?;
 
     let domain = json!([["model", "=", model]]);
     let info = client
@@ -1144,25 +1374,16 @@ async fn op_get_model_metadata(
         .and_then(|arr| arr.first())
         .and_then(|o| o.get("name"))
         .and_then(|v| v.as_str())
-        .unwrap_or(&model)
+        .unwrap_or(model)
         .to_string();
 
-    let metadata = json!({
+    Ok(json!({
         "model": {
             "name": model,
             "description": description,
             "fields": fields
         }
-    });
-
-    // Insert into cache if TTL > 0
-    if cache_ttl_secs > 0 {
-        pool.metadata_cache
-            .insert(&instance, &model, metadata.clone(), cache_ttl_secs)
-            .await;
-    }
-
-    Ok(ok_text(metadata))
+    }))
 }
 
 async fn op_database_cleanup(
@@ -1929,6 +2150,60 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::{Arc, RwLock};
     use tokio::sync::Mutex;
+
+    #[test]
+    fn parse_invalid_field_reads_all_three_odoo_shapes() {
+        assert_eq!(
+            parse_invalid_field("Invalid field 'group_ids' on model 'res.users'"),
+            Some((Some("res.users"), "group_ids".to_string()))
+        );
+        assert_eq!(
+            parse_invalid_field("Invalid field 'input_cost' on 'mrp.bom'"),
+            Some((Some("mrp.bom"), "input_cost".to_string()))
+        );
+        assert_eq!(
+            parse_invalid_field("Invalid field stock.move.product.name in leaf ('x', '=', 1)"),
+            Some((Some("stock.move.product"), "name".to_string()))
+        );
+        assert_eq!(parse_invalid_field("Access denied"), None);
+    }
+
+    #[test]
+    fn closest_field_names_prefers_shared_parts_and_caps_results() {
+        let names: Vec<String> = ["groups_id", "name", "login", "active", "cost_input"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(closest_field_names("group_ids", &names, 5)[0], "groups_id");
+        assert_eq!(
+            closest_field_names("input_cost", &names, 5)[0],
+            "cost_input"
+        );
+        assert!(closest_field_names("zzzzzz", &names, 5).is_empty());
+        assert!(closest_field_names("x", &names, 1).len() <= 1);
+    }
+
+    #[test]
+    fn instance_summaries_omit_connection_secrets() {
+        let pool = make_pool(None);
+        {
+            let mut env = pool.env.write().unwrap();
+            let cfg = env.instances.get_mut("school-prod").unwrap();
+            cfg.version = Some("19".into());
+            cfg.tags = vec!["prod".into()];
+            cfg.read_only = true;
+        }
+        let summaries = pool.instance_summaries();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0],
+            json!({"name": "school-prod", "version": "19", "readOnly": true, "tags": ["prod"]})
+        );
+        let text = summaries[0].to_string();
+        for secret in ["localhost:8069", "\"school\"", "secret"] {
+            assert!(!text.contains(secret), "leaked {secret}");
+        }
+    }
 
     fn make_pool(tool_config: Option<InstanceToolConfig>) -> OdooClientPool {
         let mut instances = HashMap::new();
