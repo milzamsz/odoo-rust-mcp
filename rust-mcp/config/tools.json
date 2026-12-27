@@ -250,7 +250,7 @@
     },
     {
       "name": "odoo_workflow_action",
-      "description": "Execute workflow action/button on records (e.g., confirm sale order, post invoice).",
+      "description": "Execute workflow action/button on records (e.g., confirm sale order, post invoice). Allowed for built-in workflow actions and toolConfig.executeAllowlist entries.",
       "guards": { "requiresEnvTrue": "ODOO_ENABLE_WRITE_TOOLS" },
       "inputSchema": {
         "type": "object",
