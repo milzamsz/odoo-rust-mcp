@@ -68,9 +68,12 @@ Search and read records in one operation. Returns **full record data**.
   "records": [
     {"id": 1, "name": "Acme Corp", "email": "info@acme.com", "phone": "+1234567890"}
   ],
-  "count": 1
+  "count": 1,
+  "has_more": false
 }
 ```
+
+Without `limit`, at most 80 records are returned. When more match, `has_more` is `true` and a `note` asks the caller to page with `limit` and `offset`. An explicit `limit` (including `0`, which means no limit in Odoo) is passed through unchanged and the response has only `records` and `count`.
 
 ---
 
@@ -209,9 +212,33 @@ Get field definitions and types for a model.
 ```json
 {
   "instance": "production",
-  "model": "sale.order"
+  "model": "sale.order",
+  "fields": ["partner_id", "amount_total"]
 }
 ```
+
+`fields` is optional: omit it to get every field. Names not on the model are listed in `unknownFields`. Results without `context` are cached; a call with `context` always reads from Odoo.
+
+---
+
+### odoo_list_instances
+
+List the configured Odoo instances. No Odoo connection is made, and no URL, database, username or credential is returned.
+
+```json
+{}
+```
+
+**Response:**
+```json
+{
+  "instances": [
+    {"name": "production", "version": "19.0", "readOnly": false, "tags": ["prod"]}
+  ]
+}
+```
+
+`version` is the configured version or `null`. Instances are sorted by name.
 
 ---
 

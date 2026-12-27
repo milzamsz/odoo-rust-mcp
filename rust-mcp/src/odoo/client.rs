@@ -7,7 +7,7 @@ use url::Url;
 use super::version::{ServerVersionInfo, fetch_version_info};
 
 use super::config::OdooInstanceConfig;
-use super::types::{OdooError, OdooErrorBody, OdooResult};
+use super::types::{FIELDS_GET_ATTRIBUTES, OdooError, OdooErrorBody, OdooResult};
 
 #[derive(Clone, Copy)]
 enum RetryMode {
@@ -481,8 +481,8 @@ impl OdooHttpClient {
     }
 
     pub async fn fields_get(&self, model: &str, context: Option<Value>) -> OdooResult<Value> {
-        // fields_get(allfields=None, attributes=None)
-        let mut body = json!({});
+        // fields_get(allfields=None, attributes=FIELDS_GET_ATTRIBUTES)
+        let mut body = json!({ "attributes": FIELDS_GET_ATTRIBUTES });
         if let Some(ctx) = context {
             body["context"] = ctx;
         }

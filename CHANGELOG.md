@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 - The connection test reports whether the user has Administration/Access Rights (`admin` in the response), shown as an Admin / Non-admin badge in a new Access column of the instances table and in the card view.
+- When an Odoo call fails with an invalid field name, the error suggests up to five similar field names of that model (`Did you mean: ...?`).
+- `odoo_get_model_metadata` takes an optional `fields` list and returns only those definitions; unknown names are listed in `unknownFields`.
+- New read-only tool `odoo_list_instances` lists the configured instances (name, version, readOnly, tags) without connecting to Odoo.
+
+### Changed
+- `odoo_search_read` without `limit` now returns at most 80 records and reports `has_more` plus a `note` when more exist. This is a behaviour change: callers that relied on the previous unlimited default must pass `limit` and `offset` to page through results.
+- Existing runtime `tools.json` files need the new definitions for `fields` on `odoo_get_model_metadata` and for `odoo_list_instances`; copy them from the shipped defaults.
+- `fields_get` requests the same attributes on the JSON-2 and JSON-RPC clients: the previous JSON-RPC list plus `store`.
+- Metadata results fetched with a `context` are no longer cached, because labels depend on the language.
 
 ## [v0.7.1] - 2026-10-31
 

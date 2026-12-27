@@ -301,12 +301,13 @@
     },
     {
       "name": "odoo_get_model_metadata",
-      "description": "Get model metadata including field definitions, types, and relationships.",
+      "description": "Get model metadata including field definitions, types, and relationships. Pass fields to return only some field definitions; unknown names are listed in unknownFields.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "instance": { "type": "string" },
           "model": { "type": "string" },
+          "fields": { "type": "array", "items": { "type": "string" }, "description": "Optional: field names to return. Omit for all fields." },
           "context": { "type": "object" }
         },
         "required": ["instance", "model"],
@@ -317,8 +318,22 @@
         "map": {
           "instance": "/instance",
           "model": "/model",
+          "fields": "/fields",
           "context": "/context"
         }
+      }
+    },
+    {
+      "name": "odoo_list_instances",
+      "description": "List the configured Odoo instances with name, version, readOnly and tags. No connection is made and no URL or credentials are returned.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "op": {
+        "type": "list_instances",
+        "map": {}
       }
     },
     {
