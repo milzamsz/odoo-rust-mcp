@@ -1152,6 +1152,51 @@ async fn op_search_count(
     Ok(ok_text(json!({ "count": count })))
 }
 
+/// Built-in workflow actions that `odoo_workflow_action` may run without a
+/// per-instance `executeAllowlist` entry. `odoo_execute` does not use this table.
+const BUILTIN_WORKFLOW_ACTIONS: &[(&str, &[&str])] = &[
+    (
+        "sale.order",
+        &[
+            "action_confirm",
+            "action_cancel",
+            "action_draft",
+            "action_lock",
+            "action_unlock",
+        ],
+    ),
+    (
+        "purchase.order",
+        &["button_confirm", "button_cancel", "button_draft"],
+    ),
+    (
+        "account.move",
+        &["action_post", "button_draft", "button_cancel"],
+    ),
+    (
+        "stock.picking",
+        &[
+            "action_confirm",
+            "action_assign",
+            "button_validate",
+            "action_cancel",
+        ],
+    ),
+    ("sale.advance.payment.inv", &["create_invoices"]),
+];
+
+fn workflow_action_allowed(
+    pool: &OdooClientPool,
+    instance: &str,
+    model: &str,
+    action: &str,
+) -> bool {
+    BUILTIN_WORKFLOW_ACTIONS
+        .iter()
+        .any(|(m, actions)| *m == model && actions.contains(&action))
+        || pool.execute_allowed(instance, model, action)
+}
+
 async fn op_workflow_action(
     pool: &OdooClientPool,
     op: &OpSpec,
@@ -1162,6 +1207,13 @@ async fn op_workflow_action(
     let ids = req_vec_i64(&args, op, "ids")?;
     let action = req_str(&args, op, "action")?;
     let context = opt_value(&args, op, "context");
+
+    if !workflow_action_allowed(pool, &instance, &model, &action) {
+        return Err(OdooError::InvalidResponse(format!(
+            "Action '{action}' on model '{model}' is not allowed for instance '{instance}': \
+             not a built-in workflow action and not in toolConfig.executeAllowlist"
+        )));
+    }
 
     let client = pool
         .get(&instance)
@@ -2032,6 +2084,8 @@ async fn op_create_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
     fn test_should_flatten_only_binary_typed_fields() {
@@ -2984,6 +3038,138 @@ mod tests {
         assert!(pool.execute_allowed("school-prod", "sale.order", "action_confirm"));
         assert!(!pool.execute_allowed("school-prod", "sale.order", "unlink"));
         assert!(!pool.execute_allowed("school-prod", "res.partner", "action_confirm"));
+    }
+
+    #[tokio::test]
+    async fn workflow_action_runs_builtin_pair_without_tool_config() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/json/2/sale.order/action_confirm"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(true)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let pool = workflow_pool(&server.uri(), None);
+        let result = call_workflow(&pool, "sale.order", "action_confirm").await;
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn workflow_action_runs_custom_pair_from_execute_allowlist() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/json/2/x.custom/button_go"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(true)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let pool = workflow_pool(
+            &server.uri(),
+            Some(vec![crate::odoo::config::ExecuteAllowlistEntry {
+                model: "x.custom".to_string(),
+                methods: vec!["button_go".to_string()],
+            }]),
+        );
+        let result = call_workflow(&pool, "x.custom", "button_go").await;
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn workflow_action_refuses_pairs_outside_both_lists_without_network() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(true)))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let pool = workflow_pool(&server.uri(), None);
+
+        for (model, action) in [
+            ("sale.order", "unlink"),
+            ("sale.order", "write"),
+            ("res.partner", "action_confirm"),
+            ("x.custom", "button_go"),
+        ] {
+            let error = call_workflow(&pool, model, action).await.unwrap_err();
+            let message = error.to_string();
+            assert!(message.contains(&format!("'{action}'")), "{message}");
+            assert!(message.contains(&format!("'{model}'")), "{message}");
+            assert!(message.contains("'school-prod'"), "{message}");
+            assert!(message.contains("toolConfig.executeAllowlist"), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_does_not_inherit_builtin_workflow_actions() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!(true)))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let pool = workflow_pool(&server.uri(), None);
+        let mut tool = make_tool("odoo_execute", "execute");
+        tool.op.map.insert("instance".into(), "/instance".into());
+        tool.op.map.insert("model".into(), "/model".into());
+        tool.op.map.insert("method".into(), "/method".into());
+        let error = call_tool(
+            &pool,
+            &tool,
+            json!({"instance": "school-prod", "model": "sale.order", "method": "action_confirm", "args": [[1]]}),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("not allowlisted"), "{error}");
+    }
+
+    fn workflow_pool(
+        url: &str,
+        execute_allowlist: Option<Vec<crate::odoo::config::ExecuteAllowlistEntry>>,
+    ) -> OdooClientPool {
+        let mut instances = HashMap::new();
+        instances.insert(
+            "school-prod".to_string(),
+            OdooInstanceConfig {
+                url: url.to_string(),
+                db: Some("school".to_string()),
+                api_key: Some("secret".to_string()),
+                username: None,
+                password: None,
+                version: Some("19".to_string()),
+                protocol: Default::default(),
+                timeout_ms: Some(5000),
+                max_retries: Some(0),
+                tool_config: execute_allowlist.map(|allow| InstanceToolConfig {
+                    disabled_tools: Vec::new(),
+                    disabled_packs: Vec::new(),
+                    defaults: HashMap::new(),
+                    execute_allowlist: allow,
+                }),
+                read_only: false,
+                tags: Vec::new(),
+                aliases: Vec::new(),
+                extra: HashMap::new(),
+            },
+        );
+        OdooClientPool::from_config(OdooEnvConfig { instances })
+    }
+
+    async fn call_workflow(
+        pool: &OdooClientPool,
+        model: &str,
+        action: &str,
+    ) -> Result<Value, OdooError> {
+        let mut tool = make_tool("odoo_workflow_action", "workflow_action");
+        tool.op.map.insert("instance".into(), "/instance".into());
+        tool.op.map.insert("model".into(), "/model".into());
+        tool.op.map.insert("ids".into(), "/ids".into());
+        tool.op.map.insert("action".into(), "/action".into());
+        call_tool(
+            pool,
+            &tool,
+            json!({"instance": "school-prod", "model": model, "ids": [1], "action": action}),
+        )
+        .await
     }
 
     #[test]

@@ -467,6 +467,32 @@ Execute workflow action button.
 }
 ```
 
+`odoo_workflow_action` runs a pair only when it is in one of two lists, checked before any Odoo request. Otherwise the call is refused and no request is sent.
+
+Built-in table (no `toolConfig` needed):
+
+| Model | Actions |
+|-------|---------|
+| `sale.order` | `action_confirm`, `action_cancel`, `action_draft`, `action_lock`, `action_unlock` |
+| `purchase.order` | `button_confirm`, `button_cancel`, `button_draft` |
+| `account.move` | `action_post`, `button_draft`, `button_cancel` |
+| `stock.picking` | `action_confirm`, `action_assign`, `button_validate`, `action_cancel` |
+| `sale.advance.payment.inv` | `create_invoices` |
+
+To run any other button, such as a custom addon button, add the pair to the instance's `toolConfig.executeAllowlist`:
+
+```json
+{
+  "toolConfig": {
+    "executeAllowlist": [
+      { "model": "x.custom", "methods": ["button_go"] }
+    ]
+  }
+}
+```
+
+The table is fixed in code (`BUILTIN_WORKFLOW_ACTIONS` in `rust-mcp/src/mcp/tools.rs`). To add a built-in pair, change the code. `odoo_execute` does not use the built-in table; it still requires an `executeAllowlist` entry.
+
 ---
 
 ## Cleanup Operations

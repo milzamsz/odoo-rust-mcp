@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- **Breaking:** `odoo_workflow_action` now runs only built-in workflow actions (see the table in `docs/src/functional/tools-reference.md`) or pairs listed in `toolConfig.executeAllowlist`. Previously it ran any method name, which bypassed the `odoo_execute` allowlist. After upgrading, custom buttons need an allowlist entry, for example:
+
+  ```json
+  "toolConfig": { "executeAllowlist": [ { "model": "x.custom", "methods": ["button_go"] } ] }
+  ```
+
 ### Fixed
 - The connection test, `/health` and the startup check no longer fail for non-admin users: the probe reads `res.users` instead of `ir.model`, which needs Administration/Access Rights.
 - The Config UI serves `index.html` with `Cache-Control: no-cache`, so the desktop app no longer shows the previous UI after an upgrade.
