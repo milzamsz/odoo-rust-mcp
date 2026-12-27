@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- The Docker image, the Compose setup and the release archives shipped a stale root `config/` folder that lacked 8 tools (among them `odoo_list_instances`, `odoo_model_schema` and `odoo_access_rules`) and had older prompts. They now use `rust-mcp/config-defaults/`, and the root `config/` folder is removed. If you mounted or edited `./config/*.json`, move your changes to your own copy of the files. A runtime config that an earlier package already wrote is not overwritten.
+
 ## [v0.8.1] - 2026-12-27
 
 ### Changed

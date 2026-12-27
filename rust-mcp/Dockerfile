@@ -119,7 +119,7 @@ COPY --from=builder --chown=mcp:mcp /app/rust-mcp/static /app/static
 COPY --from=builder --chown=mcp:mcp /app/docs/book /app/docs/book
 
 # Copy default config files
-COPY --chown=mcp:mcp config /config
+COPY --chown=mcp:mcp rust-mcp/config-defaults /config
 
 # Switch to non-root user
 USER mcp

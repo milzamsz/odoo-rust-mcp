@@ -125,7 +125,7 @@ jobs:
         run: |
           mkdir -p release/static
           cp rust-mcp/target/${{ matrix.target }}/release/${{ env.BINARY_NAME }} release/
-          cp -r config release/
+          cp -r rust-mcp/config-defaults release/config
           # Copy React UI static files
           if [ -d "rust-mcp/static/dist" ]; then
             cp -r rust-mcp/static/dist release/static/
@@ -155,7 +155,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path release/static
           Copy-Item "rust-mcp/target/${{ matrix.target }}/release/${{ env.BINARY_NAME }}.exe" -Destination release/
-          Copy-Item -Recurse config -Destination release/
+          Copy-Item -Recurse rust-mcp/config-defaults -Destination release/config
           if (Test-Path "rust-mcp/static/dist") {
             Copy-Item -Recurse "rust-mcp/static/dist" -Destination "release/static/"
             Write-Host "Static files copied to release/static/dist"

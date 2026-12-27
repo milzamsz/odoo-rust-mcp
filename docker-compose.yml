@@ -37,9 +37,9 @@ services:
     # Mount config files
     volumes:
       # MCP configuration files
-      - ./config/tools.json:/config/tools.json:ro
-      - ./config/prompts.json:/config/prompts.json:ro
-      - ./config/server.json:/config/server.json:ro
+      - ./rust-mcp/config-defaults/tools.json:/config/tools.json:ro
+      - ./rust-mcp/config-defaults/prompts.json:/config/prompts.json:ro
+      - ./rust-mcp/config-defaults/server.json:/config/server.json:ro
       # Multi-instance configuration file (default setup)
       - ./instances.json:/config/instances.json:ro
 

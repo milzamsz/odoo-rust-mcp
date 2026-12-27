@@ -169,9 +169,9 @@ User config directory: `~/.config/odoo-rust-mcp/` (created on first run, seed de
 | File | Purpose |
 |------|---------|
 | `instances.json` | Odoo instance definitions (URL, DB, auth, version) |
-| `config/tools.json` | MCP tool definitions (runtime-editable) |
-| `config/prompts.json` | MCP prompt definitions |
-| `config/server.json` | Server metadata |
+| `tools.json` | MCP tool definitions (runtime-editable) |
+| `prompts.json` | MCP prompt definitions |
+| `server.json` | Server metadata |
 | `config-defaults/*` | Seed defaults embedded in binary |
 
 ### Key Environment Variables
