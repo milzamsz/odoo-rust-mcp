@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-27
+
+### Breaking
+- `odoo_read_group` no longer accepts `fields`, `orderby` and `lazy` (deprecated in 0.7). Use `aggregates` and `order`. A call that still sends them gets an error naming the replacement. A runtime `tools.json` from before 0.7 needs the new `odoo_read_group` definition from `config-defaults/tools.json`.
+- `odoo_workflow_action` refuses buttons outside the built-in table unless they are in `toolConfig.executeAllowlist` (see Security).
+- `odoo_search_read` without `limit` returns at most 80 records (see Changed).
+
 ### Security
-- **Breaking:** `odoo_workflow_action` now runs only built-in workflow actions (see the table in `docs/src/functional/tools-reference.md`) or pairs listed in `toolConfig.executeAllowlist`. Previously it ran any method name, which bypassed the `odoo_execute` allowlist. After upgrading, custom buttons need an allowlist entry, for example:
+- `odoo_workflow_action` now runs only built-in workflow actions (see the table in `docs/src/functional/tools-reference.md`) or pairs listed in `toolConfig.executeAllowlist`. Previously it ran any method name, which bypassed the `odoo_execute` allowlist. After upgrading, custom buttons need an allowlist entry, for example:
 
   ```json
   "toolConfig": { "executeAllowlist": [ { "model": "x.custom", "methods": ["button_go"] } ] }
@@ -17,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 - The connection test, `/health` and the startup check no longer fail for non-admin users: the probe reads `res.users` instead of `ir.model`, which needs Administration/Access Rights.
 - The Config UI serves `index.html` with `Cache-Control: no-cache`, so the desktop app no longer shows the previous UI after an upgrade.
+- The `config/tools.json` used by Docker Compose has the current `odoo_read_group` definition; it still had the one from before 0.7.
 
 ### Added
 - The connection test reports whether the user has Administration/Access Rights (`admin` in the response), shown as an Admin / Non-admin badge in a new Access column of the instances table and in the card view.

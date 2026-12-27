@@ -144,7 +144,7 @@ Aggregate records with GROUP BY. Same input on every version (`formatted_read_gr
 | `having` | Odoo 19+ only, e.g. `[["amount_total:sum", ">", 1000]]`. |
 | `offset`, `limit`, `order` | `order` may use aggregate specs. |
 
-> **Changed in 0.7.0:** `fields`, `orderby` and `lazy` are deprecated. They still work in 0.7 and add a `deprecation` note to the result; they will be removed in 0.8. The result is always the shape above, with `lazy` ignored.
+> **Changed in 0.8.0:** `fields`, `orderby` and `lazy`, deprecated in 0.7, are removed. A call that sends them fails with an error naming the replacement: `aggregates` and `order`.
 
 ---
 

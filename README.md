@@ -11,7 +11,16 @@ Supports:
 - MCP over `stdio`, `http`, and `ws`
 - Config UI on `http://localhost:3008`
 
-Current version: `0.7.1`
+Current version: `0.8.0`
+
+## Upgrading to 0.8
+
+- `odoo_workflow_action` runs only [built-in actions](docs/src/functional/tools-reference.md#odoo_workflow_action) such as confirm, post and validate. Add custom buttons to the instance's `toolConfig.executeAllowlist` before you upgrade.
+- `odoo_search_read` without `limit` returns at most 80 records and sets `has_more`. Pass `limit` and `offset` to page.
+- `odoo_read_group` no longer accepts `fields`, `orderby` and `lazy`. Use `aggregates` and `order`.
+- An existing runtime `tools.json` is not overwritten. Copy the new definitions from `rust-mcp/config-defaults/tools.json` to get `odoo_list_instances` and the `fields` filter of `odoo_get_model_metadata`.
+
+Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ## Screenshots
 
@@ -34,7 +43,7 @@ Choose one of the following installation methods:
 
 ### Option A: Tauri Desktop Application (Recommended)
 
-1. Download the latest setup installer (`Odoo.Rust.MCP_0.6.5_x64-setup.exe` or `.msi`) from [GitHub Releases](https://github.com/milzamsz/odoo-rust-mcp/releases).
+1. Download the latest setup installer (`Odoo.Rust.MCP_0.8.0_x64-setup.exe` or `.msi`) from [GitHub Releases](https://github.com/milzamsz/odoo-rust-mcp/releases).
 2. Run the installer to install the premium desktop application shell.
 3. Launch **Odoo Rust MCP** from your Start menu or Desktop shortcut.
 
