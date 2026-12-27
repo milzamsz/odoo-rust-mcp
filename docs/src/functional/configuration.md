@@ -45,7 +45,7 @@ Create `instances.json`:
 | `tags` | No | `[]` | Manual labels used by the Config UI |
 | `readOnly` | No | `false` | When `true`, deny mutating/cleanup/execute tools for this instance even if write env is set. Edit via JSON; Config UI preserves the field on save. |
 | `toolConfig.disabledTools` | No | `[]` | Per-instance tool denylist |
-| `toolConfig.executeAllowlist` | No | `[]` | Required for `odoo_execute`: `[{ "model": "...", "methods": ["..."] }]`. Empty denies all execute calls. |
+| `toolConfig.executeAllowlist` | No | `[]` | Required for `odoo_execute`: `[{ "model": "...", "methods": ["..."] }]`. Also lets `odoo_workflow_action` run custom pairs. Empty denies all custom execute and workflow calls; built-in workflow actions still work (see [tools-reference](tools-reference.md#odoo_workflow_action)). |
 | `timeout_ms` | No | `30000` | Request timeout in milliseconds |
 | `max_retries` | No | `2` | Maximum retry attempts |
 
