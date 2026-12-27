@@ -9,7 +9,7 @@ use url::Url;
 use super::version::{ServerVersionInfo, fetch_version_info};
 
 use super::config::OdooInstanceConfig;
-use super::types::{OdooError, OdooErrorBody, OdooResult};
+use super::types::{FIELDS_GET_ATTRIBUTES, OdooError, OdooErrorBody, OdooResult};
 
 #[derive(Clone, Copy)]
 enum RetryMode {
@@ -503,8 +503,14 @@ impl OdooLegacyClient {
     }
 
     pub async fn fields_get(&self, model: &str, context: Option<Value>) -> OdooResult<Value> {
-        self.execute_kw(model, "fields_get", json!([]), Self::kwargs_with_context(Some(json!({"attributes": ["string", "type", "help", "required", "readonly", "relation", "selection"]})), context), RetryMode::Safe)
-            .await
+        self.execute_kw(
+            model,
+            "fields_get",
+            json!([]),
+            Self::kwargs_with_context(Some(json!({"attributes": FIELDS_GET_ATTRIBUTES})), context),
+            RetryMode::Safe,
+        )
+        .await
     }
 
     pub async fn call_named(

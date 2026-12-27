@@ -30,6 +30,18 @@ pub enum OdooError {
 
 pub type OdooResult<T> = Result<T, OdooError>;
 
+/// Field attributes requested from `fields_get` by both the JSON-2 and JSON-RPC clients.
+pub const FIELDS_GET_ATTRIBUTES: &[&str] = &[
+    "string",
+    "type",
+    "help",
+    "required",
+    "readonly",
+    "relation",
+    "selection",
+    "store",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
