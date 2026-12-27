@@ -540,7 +540,7 @@ Current stages:
 1. `build-ui`
 2. parallel quality checks including `check`, `fmt`, `clippy`, cross-platform `test`, `ui-tests`, `coverage`, `security`, `config-tests`, `config-integration`, `helm-validation`, and `docker-test`
 3. `build-release`
-4. service integration tests on Linux and macOS
+4. service integration test on Linux
 
 Before claiming a change is safe, check whether it touches:
 

@@ -17,9 +17,9 @@ Download the latest release for your platform:
 | Platform | Download |
 |----------|----------|
 | Windows x64 | `odoo-rust-mcp-x86_64-pc-windows-msvc.zip` |
-| macOS Intel | `odoo-rust-mcp-x86_64-apple-darwin.tar.gz` |
-| macOS Apple Silicon | `odoo-rust-mcp-aarch64-apple-darwin.tar.gz` |
 | Linux x64 | `odoo-rust-mcp-x86_64-unknown-linux-gnu.tar.gz` |
+
+macOS has no pre-built binary since 0.8.0 and is not tested in CI. You can still [build from source](../developer/building.md).
 
 **Download URL**: [github.com/rachmataditiya/odoo-rust-mcp/releases/latest](https://github.com/rachmataditiya/odoo-rust-mcp/releases/latest)
 
@@ -43,7 +43,7 @@ cd C:\odoo-mcp
 >
 > The shortcut creators call the launcher scripts directly with PowerShell `-File`, so they behave more consistently when the repository lives on a normal Windows drive or a UNC-backed path.
 
-**Linux/macOS Installation:**
+**Linux Installation:**
 ```bash
 tar -xzf odoo-rust-mcp-<platform>.tar.gz
 cd rust-mcp-<platform>

@@ -40,7 +40,7 @@ cargo test --test config_manager -- --nocapture
 
 ### Cross-Platform Tests
 
-Tests run on Linux, macOS, and Windows in CI:
+Tests run on Linux and Windows in CI:
 
 ```bash
 # Run all tests with all features enabled (same as CI matrix)
@@ -267,7 +267,7 @@ All run in parallel after `build-ui` completes:
 | **check** | `cargo check --all-features` |
 | **fmt** | `cargo fmt --all --check` |
 | **clippy** | `cargo clippy -- -D warnings` |
-| **test** | `cargo test` on Linux, macOS, Windows |
+| **test** | `cargo test` on Linux and Windows |
 | **ui-tests** | `npm test` (Vitest) |
 | **coverage** | Rust (tarpaulin) + TypeScript (Istanbul), uploaded to Codecov |
 | **security** | `cargo audit` |
@@ -293,7 +293,6 @@ Tests real deployment scenarios:
 | Job | Description |
 |-----|-------------|
 | **test-systemd-service** | Installs binary + systemd unit, tests lifecycle (start/restart/stop), tests HTTP + MCP endpoints |
-| **test-macos-service** | Builds and runs binary on macOS, tests HTTP + MCP endpoints |
 
 ### Pipeline Diagram
 
@@ -311,7 +310,6 @@ build-ui
     +---> config-integration
     +---> helm-validation
     +---> docker-test
-    +---> test-macos-service
 ```
 
 ---
