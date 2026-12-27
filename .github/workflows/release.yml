@@ -265,7 +265,7 @@ jobs:
   # =============================================================================
   build-deb:
     name: Build Debian Package
-    needs: [build-ui, build-docs, build]
+    needs: [build-ui, build-docs]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -474,8 +474,9 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [build, build-docker, build-deb, build-desktop, build-desktop-linux]
-    # Run even if optional builds fail, as long as the core binary + Windows desktop succeed
-    if: always() && needs.build.result == 'success' && needs.build-desktop.result == 'success'
+    # macOS runners are often unavailable, so the build matrix may fail; the required archives are
+    # checked below. Rerunning the failed macOS jobs reruns this job and adds their archives.
+    if: always() && needs.build-deb.result == 'success' && needs.build-desktop.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -503,6 +504,11 @@ jobs:
           find release-assets -type d -empty -delete
           echo "=== Flattened release-assets ==="
           ls -la release-assets
+
+      - name: Require the Linux and Windows archives
+        run: |
+          test -s release-assets/odoo-rust-mcp-x86_64-unknown-linux-gnu.tar.gz
+          test -s release-assets/odoo-rust-mcp-x86_64-pc-windows-msvc.zip
 
       - name: Get tag name
         id: tag
@@ -589,7 +595,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    if: ${{ vars.APT_REPO_ENABLED == 'true' }}
+    if: ${{ !cancelled() && vars.APT_REPO_ENABLED == 'true' && needs.release.result == 'success' && needs.build-deb.result == 'success' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -670,7 +676,7 @@ jobs:
     name: Test APT Package (Linux)
     needs: update-apt-repo
     runs-on: ubuntu-latest
-    if: ${{ vars.APT_REPO_ENABLED == 'true' }}
+    if: ${{ !cancelled() && vars.APT_REPO_ENABLED == 'true' && needs.update-apt-repo.result == 'success' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -777,6 +783,7 @@ jobs:
   test-install-script:
     name: Test Install Scripts
     needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
