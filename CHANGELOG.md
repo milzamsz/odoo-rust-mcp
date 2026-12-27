@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `--config-server-host` / `ODOO_CONFIG_SERVER_HOST` sets the IP address the Config UI binds to. The default stays `0.0.0.0`; set `127.0.0.1` to keep it on the local machine.
+
 ## [v0.8.0] - 2026-12-27
 
 ### Breaking

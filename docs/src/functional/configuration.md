@@ -127,6 +127,7 @@ ODOO_API_KEY=your-key
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ODOO_CONFIG_SERVER_PORT` | `3008` | Config UI port |
+| `ODOO_CONFIG_SERVER_HOST` | `0.0.0.0` | IP address the Config UI binds to. Set `127.0.0.1` on a workstation so other machines on the network cannot reach it. |
 | `ODOO_CONFIG_DIR` | `~/.config/odoo-rust-mcp` | Config directory path |
 | `CONFIG_UI_USERNAME` | `admin` | Login username |
 | `CONFIG_UI_PASSWORD` | `changeme` | Login password |

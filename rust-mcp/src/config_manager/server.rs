@@ -167,7 +167,7 @@ async fn auth_middleware(
 }
 
 pub async fn start_config_server(
-    port: u16,
+    addr: std::net::SocketAddr,
     config_dir: std::path::PathBuf,
     http_auth_config: Option<HttpAuthConfig>,
     pool: Option<OdooClientPool>,
@@ -289,8 +289,8 @@ pub async fn start_config_server(
     .layer(CorsLayer::permissive())
     .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port)).await?;
-    info!("Config server listening on http://0.0.0.0:{}", port);
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    info!("Config server listening on http://{}", addr);
 
     axum::serve(listener, app).await?;
 

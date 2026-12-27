@@ -651,6 +651,11 @@ struct Cli {
     #[arg(long, env = "ODOO_CONFIG_SERVER_PORT", default_value = "3008")]
     config_server_port: u16,
 
+    /// IP address the config server binds to (default: ODOO_CONFIG_SERVER_HOST, then 0.0.0.0);
+    /// use 127.0.0.1 to keep it on this machine
+    #[arg(long)]
+    config_server_host: Option<std::net::IpAddr>,
+
     /// Config directory for config server (defaults to ~/.config/odoo-rust-mcp/)
     #[arg(long, env = "ODOO_CONFIG_DIR")]
     config_dir: Option<PathBuf>,
@@ -665,6 +670,20 @@ enum Command {
         #[arg(long)]
         env_file: Option<PathBuf>,
     },
+}
+
+/// Runs after the env file is loaded, which happens later than CLI parsing.
+/// An invalid value is an error, so a typo never falls back to all interfaces.
+fn resolve_config_server_host(cli: Option<std::net::IpAddr>) -> anyhow::Result<std::net::IpAddr> {
+    if let Some(host) = cli {
+        return Ok(host);
+    }
+    match std::env::var("ODOO_CONFIG_SERVER_HOST") {
+        Ok(raw) => raw.trim().parse().map_err(|_| {
+            anyhow::anyhow!("ODOO_CONFIG_SERVER_HOST must be an IP address, got '{raw}'")
+        }),
+        Err(_) => Ok(std::net::Ipv4Addr::UNSPECIFIED.into()),
+    }
 }
 
 #[tokio::main]
@@ -747,9 +766,13 @@ async fn main() -> anyhow::Result<()> {
     // Clone auth config for config server to trigger reloads
     let auth_config_for_config_server = http_auth_config.clone();
     let config_server_port = cli.config_server_port;
+    let config_server_addr = std::net::SocketAddr::new(
+        resolve_config_server_host(cli.config_server_host)?,
+        config_server_port,
+    );
     tokio::spawn(async move {
         if let Err(e) = start_config_server(
-            config_server_port,
+            config_server_addr,
             config_dir,
             Some(auth_config_for_config_server),
             Some(pool_for_config_server),
@@ -885,7 +908,7 @@ async fn run_http_with_auth(
 
 #[cfg(test)]
 mod tests {
-    use super::{env_value_for_log, should_auto_set_instances_json};
+    use super::{env_value_for_log, resolve_config_server_host, should_auto_set_instances_json};
     use std::sync::Mutex;
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -955,6 +978,25 @@ mod tests {
         let _instances = EnvGuard::set("ODOO_INSTANCES", None);
 
         assert!(!should_auto_set_instances_json(true));
+    }
+
+    #[test]
+    fn config_server_host_prefers_cli_then_env_and_rejects_typos() {
+        let _lock = ENV_LOCK.lock().expect("env test lock poisoned");
+        let host = |cli: Option<&str>| {
+            resolve_config_server_host(cli.map(|h| h.parse().unwrap())).map(|h| h.to_string())
+        };
+        {
+            let _unset = EnvGuard::set("ODOO_CONFIG_SERVER_HOST", None);
+            assert_eq!(host(None).unwrap(), "0.0.0.0");
+        }
+        {
+            let _env = EnvGuard::set("ODOO_CONFIG_SERVER_HOST", Some("127.0.0.1"));
+            assert_eq!(host(None).unwrap(), "127.0.0.1");
+            assert_eq!(host(Some("10.0.0.1")).unwrap(), "10.0.0.1");
+        }
+        let _typo = EnvGuard::set("ODOO_CONFIG_SERVER_HOST", Some("127.0.0"));
+        assert!(host(None).is_err());
     }
 
     #[test]
