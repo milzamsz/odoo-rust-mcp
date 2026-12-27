@@ -39,8 +39,8 @@ write. This is the single highest-value step.
 ```jsonc
 { "instance": "erp-dev-hksis", "model": "sale.order",
   "domain": [["state","=","sale"]],
-  "fields": ["amount_total:sum","__count"],
-  "groupby": ["date_order:month"], "limit": 6, "orderby": "date_order:month" }
+  "aggregates": ["amount_total:sum","__count"],
+  "groupby": ["date_order:month"], "limit": 6, "order": "date_order:month" }
 ```
 
 ## Phase 2 — Resolve IDs

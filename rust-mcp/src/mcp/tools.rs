@@ -1500,53 +1500,32 @@ async fn op_read_group(
     op: &OpSpec,
     args: Value,
 ) -> Result<Value, OdooError> {
+    // Refuse input removed in 0.8: ignoring it would silently drop totals or sorting.
+    if let Some(key) = ["fields", "orderby", "lazy"]
+        .into_iter()
+        .find(|key| args.get(key).is_some())
+    {
+        return Err(OdooError::InvalidResponse(format!(
+            "odoo_read_group: '{key}' was removed in 0.8. Use aggregates (\"field:agg\") and order. \
+             If the tool definition still lists '{key}', copy odoo_read_group from the shipped \
+             config-defaults/tools.json into your runtime tools.json."
+        )));
+    }
     let instance = req_str(&args, op, "instance")?;
     let model = req_str(&args, op, "model")?;
     let domain = opt_value(&args, op, "domain").unwrap_or_else(|| json!([]));
     let groupby = opt_vec_string(&args, op, "groupby")?.unwrap_or_default();
-    let mut aggregates = opt_vec_string(&args, op, "aggregates")?.unwrap_or_default();
+    let aggregates = opt_vec_string(&args, op, "aggregates")?.unwrap_or_default();
     let having = opt_value(&args, op, "having");
     let offset = opt_i64(&args, op, "offset")?;
     let limit = opt_i64(&args, op, "limit")?;
-    let mut order = opt_str(&args, op, "order")?;
+    let order = opt_str(&args, op, "order")?;
     let context = opt_value(&args, op, "context");
 
     let client = pool
         .get(&instance)
         .await
         .map_err(|e| OdooError::InvalidResponse(e.to_string()))?;
-
-    // shortcut: pre-0.7 input (fields/lazy/orderby) is still mapped; drop this block in 0.8.
-    let legacy_fields = opt_vec_string(&args, op, "fields")?;
-    let legacy_input = legacy_fields.is_some()
-        || ptr(&args, op, "lazy").is_some()
-        || ptr(&args, op, "orderby").is_some();
-    let mut deprecation = None;
-    if legacy_input {
-        order = order.or(opt_str(&args, op, "orderby")?);
-        let fields = legacy_fields.unwrap_or_default();
-        let plain: Vec<&String> = fields
-            .iter()
-            .filter(|f| !f.contains(':') && !groupby.contains(f))
-            .collect();
-        let field_meta = if plain.is_empty() {
-            json!({})
-        } else {
-            let mut params = Map::new();
-            params.insert("attributes".into(), json!(["aggregator", "group_operator"]));
-            client
-                .call_named(&model, "fields_get", None, params, context.clone())
-                .await?
-        };
-        // Old read_group always returned a count per group.
-        aggregates.push("__count".to_string());
-        aggregates.extend(legacy_fields_to_aggregates(&fields, &groupby, &field_meta));
-        deprecation = Some(
-            "fields/lazy/orderby are deprecated: use aggregates (\"field:agg\") and order. \
-             lazy is ignored; results are always grouped by every groupby entry."
-                .to_string(),
-        );
-    }
 
     let groups = if pool.odoo_version(&instance).await.at_least(19, 0) {
         let mut params = Map::new();
@@ -1590,41 +1569,13 @@ async fn op_read_group(
             .await?;
         rename_legacy_groups(groups, &aggregates)
     };
-    let mut out = json!({ "groups": groups });
-    if let Some(note) = deprecation {
-        out["deprecation"] = json!(note);
-    }
-    Ok(ok_text(out))
+    Ok(ok_text(json!({ "groups": groups })))
 }
 
 fn insert_opt<T: serde::Serialize>(params: &mut Map<String, Value>, key: &str, value: Option<T>) {
     if let Some(value) = value {
         params.insert(key.into(), json!(value));
     }
-}
-
-/// Old `fields` -> new `aggregates`: "x:sum" and "a:sum(x)" become "x:sum"; plain
-/// names use the field's own aggregator from fields_get, or are dropped without one.
-fn legacy_fields_to_aggregates(fields: &[String], groupby: &[String], meta: &Value) -> Vec<String> {
-    fields
-        .iter()
-        .filter(|f| !groupby.contains(f))
-        .filter_map(|f| match f.split_once(':') {
-            Some((_, spec)) if spec.contains('(') => {
-                let (agg, field) = spec.trim_end_matches(')').split_once('(')?;
-                Some(format!("{field}:{agg}"))
-            }
-            Some(_) => Some(f.clone()),
-            None => {
-                let attrs = meta.get(f)?;
-                let agg = attrs
-                    .get("aggregator")
-                    .or_else(|| attrs.get("group_operator"))
-                    .and_then(Value::as_str)?;
-                Some(format!("{f}:{agg}"))
-            }
-        })
-        .collect()
 }
 
 /// Pre-19 read_group takes "alias:agg(field)"; "__count" comes back on its own when lazy=false.
@@ -2139,23 +2090,27 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_should_map_legacy_read_group_fields_to_aggregates() {
-        let meta = json!({"amount_total": {"aggregator": "sum"}, "name": {}});
-        let fields: Vec<String> = [
-            "amount_total",
-            "name",
-            "state",
-            "qty:max",
-            "n:count_distinct(partner_id)",
-        ]
-        .map(String::from)
-        .to_vec();
-        let groupby = vec!["state".to_string()];
-        assert_eq!(
-            legacy_fields_to_aggregates(&fields, &groupby, &meta),
-            ["amount_total:sum", "qty:max", "partner_id:count_distinct"]
-        );
+    #[tokio::test]
+    async fn read_group_refuses_input_removed_in_0_8() {
+        let pool = make_pool(None);
+        let tool = make_tool("odoo_read_group", "read_group");
+        for (key, value) in [
+            ("fields", json!(["amount_total:sum"])),
+            ("orderby", json!("id")),
+            ("lazy", json!(false)),
+        ] {
+            let mut args =
+                json!({"instance": "school-prod", "model": "sale.order", "groupby": ["state"]});
+            args[key] = value;
+            let message = op_read_group(&pool, &tool.op, args)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                message.contains(&format!("'{key}' was removed in 0.8")),
+                "{message}"
+            );
+        }
     }
 
     #[test]
