@@ -436,16 +436,11 @@ pub async fn call_tool(
     tool: &ToolDef,
     args: Value,
 ) -> Result<Value, OdooError> {
-    let requested_model = ptr(&args, &tool.op, "model")
-        .and_then(Value::as_str)
-        .map(str::to_string);
     let instance_for_hint = instance_from_args(&args, &tool.op);
     let result = call_tool_inner(pool, tool, args).await;
-    match (result, instance_for_hint, requested_model) {
-        (Err(error), Some(instance), Some(model)) => {
-            Err(add_field_hint(pool, &instance, &model, error).await)
-        }
-        (result, _, _) => result,
+    match (result, instance_for_hint) {
+        (Err(error), Some(instance)) => Err(add_field_hint(pool, &instance, error).await),
+        (result, _) => result,
     }
 }
 
@@ -565,12 +560,7 @@ fn ptr<'a>(args: &'a Value, op: &'a OpSpec, key: &str) -> Option<&'a Value> {
 
 /// Appends `. Did you mean: ...?` to an Odoo "invalid field" error, using the model's field names.
 /// The original error is returned unchanged when the message has another shape or no name is close.
-async fn add_field_hint(
-    pool: &OdooClientPool,
-    instance: &str,
-    model: &str,
-    error: OdooError,
-) -> OdooError {
+async fn add_field_hint(pool: &OdooClientPool, instance: &str, error: OdooError) -> OdooError {
     let OdooError::Api {
         status,
         message,
@@ -579,11 +569,10 @@ async fn add_field_hint(
     else {
         return error;
     };
-    let Some((model_in_error, bad_field)) = parse_invalid_field(message) else {
+    let Some((model, bad_field)) = parse_invalid_field(message) else {
         return error;
     };
-    let target_model = model_in_error.unwrap_or(model);
-    let Ok(metadata) = fetch_model_metadata_for_hint(pool, instance, target_model).await else {
+    let Ok(metadata) = fetch_model_metadata_cached(pool, instance, model, None).await else {
         return error;
     };
     let names: Vec<String> = metadata
@@ -602,39 +591,41 @@ async fn add_field_hint(
     }
 }
 
-/// Reads metadata through the shared cache so a hint does not repeat fields_get.
-async fn fetch_model_metadata_for_hint(
+/// Reads metadata through the cache so a hint does not repeat fields_get.
+/// A non-empty context bypasses the cache because labels depend on its language.
+async fn fetch_model_metadata_cached(
     pool: &OdooClientPool,
     instance: &str,
     model: &str,
+    context: Option<Value>,
 ) -> Result<Value, OdooError> {
+    let use_cache = context.as_ref().is_none_or(is_empty_context);
     let cache_ttl_secs: u64 = std::env::var("ODOO_METADATA_CACHE_TTL_SECS")
         .unwrap_or_else(|_| "300".to_string())
         .parse()
         .unwrap_or(300);
-    if cache_ttl_secs > 0
-        && let Some(cached) = pool.metadata_cache.get(instance, model).await
-    {
+    if !use_cache || cache_ttl_secs == 0 {
+        return fetch_model_metadata(pool, instance, model, context).await;
+    }
+    if let Some(cached) = pool.metadata_cache.get(instance, model).await {
         return Ok(cached);
     }
     let metadata = fetch_model_metadata(pool, instance, model, None).await?;
-    if cache_ttl_secs > 0 {
-        pool.metadata_cache
-            .insert(instance, model, metadata.clone(), cache_ttl_secs)
-            .await;
-    }
+    pool.metadata_cache
+        .insert(instance, model, metadata.clone(), cache_ttl_secs)
+        .await;
     Ok(metadata)
 }
 
 /// Parses the three Odoo invalid-field shapes. Returns (model named in the error, field name).
-fn parse_invalid_field(message: &str) -> Option<(Option<&str>, String)> {
+fn parse_invalid_field(message: &str) -> Option<(&str, String)> {
     // Invalid field 'x' on model 'm'  |  Invalid field 'x' on 'm'
     if let Some(rest) = message.strip_prefix("Invalid field '") {
         let (field, after) = rest.split_once('\'')?;
         let after = after.strip_prefix(" on ")?;
         let after = after.strip_prefix("model ").unwrap_or(after);
         let model = after.strip_prefix('\'')?.split('\'').next()?;
-        return Some((Some(model), field.to_string()));
+        return Some((model, field.to_string()));
     }
     // Invalid field m.x in leaf (...)
     let rest = message.strip_prefix("Invalid field ")?;
@@ -643,21 +634,21 @@ fn parse_invalid_field(message: &str) -> Option<(Option<&str>, String)> {
     if model.is_empty() || field.is_empty() || path.contains(' ') {
         return None;
     }
-    Some((Some(model), field.to_string()))
+    Some((model, field.to_string()))
 }
 
 /// Up to `limit` field names similar to `wanted`, best first.
-/// Similarity: shared word parts (split on `_`), then edit distance.
+/// Similarity: shared word parts (split on `_`, ignoring the generic parts `id`, `ids`, `is`),
+/// then edit distance, which must be at most a third of the longer name.
 fn closest_field_names(wanted: &str, names: &[String], limit: usize) -> Vec<String> {
-    let wanted_parts: BTreeSet<&str> = wanted.split('_').filter(|p| !p.is_empty()).collect();
+    let wanted_parts = significant_parts(wanted);
     let mut scored: Vec<(usize, usize, &String)> = names
         .iter()
         .filter(|name| name.as_str() != wanted)
         .filter_map(|name| {
-            let parts: BTreeSet<&str> = name.split('_').filter(|p| !p.is_empty()).collect();
-            let shared = wanted_parts.intersection(&parts).count();
+            let shared = wanted_parts.intersection(&significant_parts(name)).count();
             let distance = edit_distance(wanted, name);
-            let max_distance = wanted.len().max(name.len()) / 2 + 1;
+            let max_distance = wanted.len().max(name.len()) / 3;
             (shared > 0 || distance <= max_distance).then_some((shared, distance, name))
         })
         .collect();
@@ -666,6 +657,13 @@ fn closest_field_names(wanted: &str, names: &[String], limit: usize) -> Vec<Stri
         .into_iter()
         .take(limit)
         .map(|(_, _, name)| name.clone())
+        .collect()
+}
+
+/// Word parts of a field name that identify it: generic `id`/`ids`/`is` are ignored.
+fn significant_parts(name: &str) -> BTreeSet<&str> {
+    name.split('_')
+        .filter(|p| !p.is_empty() && !matches!(*p, "id" | "ids" | "is"))
         .collect()
 }
 
@@ -1290,31 +1288,7 @@ async fn op_get_model_metadata(
     let model = req_str(&args, op, "model")?;
     let context = opt_value(&args, op, "context");
     let requested = opt_vec_string(&args, op, "fields")?;
-    // Labels depend on the language in context, so such results are neither cached nor reused.
-    let use_cache = context.as_ref().is_none_or(is_empty_context);
-
-    // Get cache TTL from environment (default: 300 seconds, 0 disables cache)
-    let cache_ttl_secs: u64 = std::env::var("ODOO_METADATA_CACHE_TTL_SECS")
-        .unwrap_or_else(|_| "300".to_string())
-        .parse()
-        .unwrap_or(300);
-    let cache_ttl_secs = if use_cache { cache_ttl_secs } else { 0 };
-
-    // Check cache if TTL > 0
-    let full = if cache_ttl_secs > 0
-        && let Some(cached) = pool.metadata_cache.get(&instance, &model).await
-    {
-        cached
-    } else {
-        let full = fetch_model_metadata(pool, &instance, &model, context.clone()).await?;
-        // Insert into cache if TTL > 0
-        if cache_ttl_secs > 0 {
-            pool.metadata_cache
-                .insert(&instance, &model, full.clone(), cache_ttl_secs)
-                .await;
-        }
-        full
-    };
+    let full = fetch_model_metadata_cached(pool, &instance, &model, context).await?;
 
     let Some(names) = requested else {
         return Ok(ok_text(full));
@@ -2155,15 +2129,15 @@ mod tests {
     fn parse_invalid_field_reads_all_three_odoo_shapes() {
         assert_eq!(
             parse_invalid_field("Invalid field 'group_ids' on model 'res.users'"),
-            Some((Some("res.users"), "group_ids".to_string()))
+            Some(("res.users", "group_ids".to_string()))
         );
         assert_eq!(
             parse_invalid_field("Invalid field 'input_cost' on 'mrp.bom'"),
-            Some((Some("mrp.bom"), "input_cost".to_string()))
+            Some(("mrp.bom", "input_cost".to_string()))
         );
         assert_eq!(
             parse_invalid_field("Invalid field stock.move.product.name in leaf ('x', '=', 1)"),
-            Some((Some("stock.move.product"), "name".to_string()))
+            Some(("stock.move.product", "name".to_string()))
         );
         assert_eq!(parse_invalid_field("Access denied"), None);
     }
@@ -2181,6 +2155,14 @@ mod tests {
         );
         assert!(closest_field_names("zzzzzz", &names, 5).is_empty());
         assert!(closest_field_names("x", &names, 1).len() <= 1);
+    }
+
+    #[test]
+    fn closest_field_names_rejects_loose_matches() {
+        let type_names: Vec<String> = vec!["name".to_string()];
+        assert!(closest_field_names("type", &type_names, 5).is_empty());
+        let id_names: Vec<String> = vec!["partner_id".to_string()];
+        assert!(closest_field_names("category_id", &id_names, 5).is_empty());
     }
 
     #[test]

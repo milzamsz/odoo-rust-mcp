@@ -268,7 +268,7 @@ async fn fields_get_requests_the_shared_attribute_list() {
     Mock::given(method("POST"))
         .and(path("/json/2/res.users/fields_get"))
         .and(body_partial_json(json!({
-            "attributes": ["string", "type", "help", "required", "readonly", "relation", "selection", "store", "aggregator", "group_operator"]
+            "attributes": ["string", "type", "help", "required", "readonly", "relation", "selection", "store"]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(fields_fixture()))
         .expect(1)

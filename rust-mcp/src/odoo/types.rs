@@ -40,8 +40,6 @@ pub const FIELDS_GET_ATTRIBUTES: &[&str] = &[
     "relation",
     "selection",
     "store",
-    "aggregator",
-    "group_operator",
 ];
 
 #[cfg(test)]

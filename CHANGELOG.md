@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - `odoo_search_read` without `limit` now returns at most 80 records and reports `has_more` plus a `note` when more exist. This is a behaviour change: callers that relied on the previous unlimited default must pass `limit` and `offset` to page through results.
 - Existing runtime `tools.json` files need the new definitions for `fields` on `odoo_get_model_metadata` and for `odoo_list_instances`; copy them from the shipped defaults.
-- `fields_get` requests the same attributes on the JSON-2 and JSON-RPC clients: the previous JSON-RPC list plus `store`, `aggregator` and `group_operator`.
+- `fields_get` requests the same attributes on the JSON-2 and JSON-RPC clients: the previous JSON-RPC list plus `store`.
 - Metadata results fetched with a `context` are no longer cached, because labels depend on the language.
 
 ## [v0.7.1] - 2026-10-31
