@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+- macOS from CI and from releases, because GitHub had no macOS runners available for any build since 0.8.0. The code still supports macOS, but it is untested: build from source.
+
 ## [v0.8.2] - 2026-12-27
 
 ### Fixed

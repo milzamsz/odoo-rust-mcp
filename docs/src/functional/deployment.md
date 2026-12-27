@@ -115,6 +115,8 @@ sudo journalctl -u odoo-rust-mcp -f
 
 ## macOS (launchd)
 
+Releases have no macOS binary and CI does not test macOS. [Build from source](../developer/building.md) first.
+
 ### Using the Install Script
 
 ```bash

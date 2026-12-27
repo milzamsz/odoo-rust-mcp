@@ -87,12 +87,6 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             archive: tar.gz
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
@@ -474,9 +468,8 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [build, build-docker, build-deb, build-desktop, build-desktop-linux]
-    # macOS runners are often unavailable, so the build matrix may fail; the required archives are
-    # checked below. Rerunning the failed macOS jobs reruns this job and adds their archives.
-    if: always() && needs.build-deb.result == 'success' && needs.build-desktop.result == 'success'
+    # Run even if an optional build (Docker, Linux desktop) fails
+    if: always() && needs.build.result == 'success' && needs.build-deb.result == 'success' && needs.build-desktop.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -505,11 +498,6 @@ jobs:
           echo "=== Flattened release-assets ==="
           ls -la release-assets
 
-      - name: Require the Linux and Windows archives
-        run: |
-          test -s release-assets/odoo-rust-mcp-x86_64-unknown-linux-gnu.tar.gz
-          test -s release-assets/odoo-rust-mcp-x86_64-pc-windows-msvc.zip
-
       - name: Get tag name
         id: tag
         run: |
@@ -530,11 +518,7 @@ jobs:
           for file in *.tar.gz *.zip *.deb *.msi *.exe; do
             sha256=$(sha256sum "$file" | cut -d' ' -f1)
             echo "Checksum for $file: $sha256"
-            if [[ "$file" == *"aarch64-apple-darwin"* ]]; then
-              echo "sha256_macos_arm64=$sha256" >> $GITHUB_OUTPUT
-            elif [[ "$file" == *"x86_64-apple-darwin"* ]]; then
-              echo "sha256_macos_x64=$sha256" >> $GITHUB_OUTPUT
-            elif [[ "$file" == *"x86_64-unknown-linux-gnu"* ]]; then
+            if [[ "$file" == *"x86_64-unknown-linux-gnu"* ]]; then
               echo "sha256_linux_x64=$sha256" >> $GITHUB_OUTPUT
             fi
           done

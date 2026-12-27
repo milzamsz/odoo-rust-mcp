@@ -138,9 +138,9 @@ Tools use `"map": { "field": "/path/to/field" }` to extract args. Helper functio
 Multi-stage, runs on push/PR to `main`:
 
 1. **Stage 1**: `build-ui` - builds React app, uploads artifact
-2. **Stage 2** (parallel): `check`, `fmt`, `clippy`, `test` (ubuntu/macos/windows), `ui-tests`, `coverage`, `security`, `config-tests`, `config-integration`, `helm-validation`, `docker-test`
+2. **Stage 2** (parallel): `check`, `fmt`, `clippy`, `test` (ubuntu/windows), `ui-tests`, `coverage`, `security`, `config-tests`, `config-integration`, `helm-validation`, `docker-test`
 3. **Stage 3**: `build-release` (after quality checks pass)
-4. **Stage 4**: `test-systemd-service` (Linux), `test-macos-service`
+4. **Stage 4**: `test-systemd-service` (Linux)
 
 ## Conventions
 
